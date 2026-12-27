@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <title>PureAudio Pro v3 - Multi-Playlist, Equalizer & Local Audio</title>
+    <style>
+        :root {
+            --bg-main: #121212;
+            --bg-card: #1e1e1e;
+            --bg-hover: #2a2a2a;
+            --primary: #1db954;
+            --accent: #00b0ff;
+            --text-main: #ffffff;
+            --text-sub: #b3b3b3;
+            --border: #333333;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: var(--bg-main); color: var(--text-main); display: flex; justify-content: center; padding: 20px; }
+        .container { width: 100%; max-width: 1120px; display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 20px; }
+        @media (max-width: 900px) { .container { grid-template-columns: 1fr; } }
+        
+        .panel { background: var(--bg-card); border-radius: 12px; padding: 20px; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 14px; }
+        h2 { font-size: 1.05rem; color: var(--primary); border-bottom: 1px solid var(--border); padding-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+        
+        .input-group { display: flex; gap: 8px; }
+        input[type="text"], input[type="password"], select {
+            flex: 1; padding: 9px 12px; border-radius: 6px; border: 1px solid var(--border);
+            background: #282828; color: white; outline: none; font-size: 0.9rem;
+        }
+        input:focus, select:focus { border-color: var(--primary); }
+        button {
+            padding: 9px 14px; border: none; border-radius: 6px; background: var(--primary);
+            color: #000; font-weight: bold; cursor: pointer; transition: 0.2s; font-size: 0.85rem; white-space: nowrap;
+        }
+        button:hover { opacity: 0.85; }
+        button.secondary { background: #333; color: white; font-weight: normal; }
+        button.active { background: var(--primary); color: black; font-weight: bold; }
+        button.danger { background: #e53935; color: white; padding: 4px 8px; font-size: 0.75rem; }
+
+        .player-wrapper {
+            position: relative; width: 100%; height: 105px; background: #0a0a0a; border-radius: 8px;
+            overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 1px solid var(--border); padding: 10px;
+        }
+        #youtube-fallback-player {
+            position: absolute; top: 0; left: 0; width: 220px; height: 220px;
+            opacity: 0.01; pointer-events: none; z-index: 1;
+        }
+        .player-overlay { position: relative; z-index: 2; width: 100%; text-align: center; }
+        .track-title { font-weight: bold; font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+        .track-status { font-size: 0.8rem; color: var(--primary); margin-top: 4px; }
+        .progress-bar { width: 100%; margin-top: 8px; display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--text-sub); }
+        .progress-bar input[type="range"] { flex: 1; height: 4px; }
+
+        .controls { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+        .box { background: #252525; padding: 12px; border-radius: 8px; display: flex; flex-direction: column; gap: 10px; }
+        .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.85rem; }
+        input[type="range"] { accent-color: var(--primary); cursor: pointer; }
+
+        .eq-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; text-align: center; padding-top: 5px; }
+        .eq-band { display: flex; flex-direction: column; align-items: center; gap: 6px; background: #1c1c1c; padding: 8px 4px; border-radius: 6px; }
+        .eq-band input[type="range"] { writing-mode: vertical-lr; direction: rtl; height: 80px; width: 20px; }
+        .eq-label { font-size: 0.72rem; color: var(--text-sub); }
+        .eq-val { font-size: 0.72rem; color: var(--accent); font-weight: bold; }
+
+        .list-container { max-height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+        .list-item {
+            display: flex; justify-content: space-between; align-items: center; padding: 9px 10px;
+            background: #252525; border-radius: 6px; gap: 8px; transition: 0.2s;
+        }
+        .list-item:hover { background: var(--bg-hover); }
+        .list-item.playing { border-left: 4px solid var(--primary); background: #2a332d; }
+        .item-info { flex: 1; overflow: hidden; cursor: pointer; }
+        .item-title { font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .item-meta { font-size: 0.73rem; color: var(--text-sub); }
+        .item-actions { display: flex; gap: 4px; align-items: center; }
+        .badge { font-size: 0.7rem; background: #333; padding: 2px 6px; border-radius: 4px; color: var(--accent); }
+        .alert-tip { background: #2c2214; border: 1px solid #664d26; color: #ffd54f; padding: 10px; border-radius: 6px; font-size: 0.8rem; line-height: 1.4; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- CỘT TRÁI: TRÌNH PHÁT, EQUALIZER & DANH SÁCH PHÁT -->
+    <div class="panel">
+        <h2>
+            <span>🎵 Trình Phát Âm Thanh</span>
+            <span id="engine-badge" class="badge">Engine: Sẵn sàng</span>
+        </h2>
+
+        <div id="file-warning" class="alert-tip" style="display:none;">
+            ⚠️ <b>Lưu ý quan trọng:</b> Bạn đang mở tệp trực tiếp từ ổ cứng (<code>file://</code>). YouTube sẽ báo <b>Mã lỗi 153</b> (thiếu Referer) khi mở kiểu này. Để phát nhạc YouTube không lỗi, hãy chạy tệp qua máy chủ cục bộ (gõ <code>python -m http.server 8000</code> trong thư mục chứa file rồi mở <code>http://localhost:8000/PureAudioPro-v3.html</code>).
+        </div>
+
+        <div class="player-wrapper">
+            <audio id="html5-audio" crossorigin="anonymous"></audio>
+            <div id="youtube-fallback-player"></div>
+            <div class="player-overlay">
+                <div class="track-title" id="current-title">Chưa chọn bài hát</div>
+                <div class="track-status" id="player-status">Sẵn sàng</div>
+                <div class="progress-bar">
+                    <span id="time-current">0:00</span>
+                    <input type="range" id="seek-bar" min="0" max="100" value="0" oninput="seekAudio(this.value)">
+                    <span id="time-total">0:00</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="controls">
+            <button onclick="playPrev()" class="secondary">⏮ Trước</button>
+            <button onclick="playAudio()">▶ Play</button>
+            <button onclick="pauseAudio()" class="secondary">⏸ Pause</button>
+            <button onclick="stopAudio()" class="secondary">⏹ Stop</button>
+            <button onclick="playNext()" class="secondary">⏭ Tiếp</button>
+            <button id="btn-order" class="active" onclick="setPlayMode('order')">🔁 Tuần tự</button>
+            <button id="btn-shuffle" class="secondary" onclick="setPlayMode('shuffle')">🔀 Ngẫu nhiên</button>
+        </div>
+
+        <div class="box">
+            <div class="slider-row">
+                <span>🔊 Âm lượng đích:</span>
+                <input type="range" id="target-vol" min="0" max="100" value="75" oninput="updateVolume(this.value)" style="flex:1;">
+                <span id="vol-display">75%</span>
+            </div>
+            <div class="slider-row">
+                <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                    <input type="checkbox" id="compressor-toggle" checked onchange="toggleCompressor()">
+                    <span>Nén & Cân bằng âm lượng cố định (Dynamics Compressor -14 LUFS)</span>
+                </label>
+            </div>
+        </div>
+
+        <div class="box">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:5px;">
+                <span style="font-size:0.85rem; font-weight:bold; color:var(--accent);">🎛️ Bộ Chỉnh Âm Equalizer (dB)</span>
+                <div style="display:flex; gap:5px;">
+                    <button class="secondary" style="padding:3px 8px; font-size:0.75rem;" onclick="applyEqPreset('flat')">Chuẩn</button>
+                    <button class="secondary" style="padding:3px 8px; font-size:0.75rem;" onclick="applyEqPreset('bass')">Tăng Bass</button>
+                    <button class="secondary" style="padding:3px 8px; font-size:0.75rem;" onclick="applyEqPreset('vocal')">Giọng hát</button>
+                    <button class="secondary" style="padding:3px 8px; font-size:0.75rem;" onclick="applyEqPreset('treble')">Tăng Treble</button>
+                </div>
+            </div>
+            <div class="eq-grid">
+                <div class="eq-band">
+                    <span class="eq-val" id="val-60">0dB</span>
+                    <input type="range" id="eq-60" min="-12" max="12" value="0" step="1" oninput="setEqGain(0, this.value, 'val-60')">
+                    <span class="eq-label">60Hz<br>(Sub-Bass)</span>
+                </div>
+                <div class="eq-band">
+                    <span class="eq-val" id="val-230">0dB</span>
+                    <input type="range" id="eq-230" min="-12" max="12" value="0" step="1" oninput="setEqGain(1, this.value, 'val-230')">
+                    <span class="eq-label">230Hz<br>(Bass)</span>
+                </div>
+                <div class="eq-band">
+                    <span class="eq-val" id="val-910">0dB</span>
+                    <input type="range" id="eq-910" min="-12" max="12" value="0" step="1" oninput="setEqGain(2, this.value, 'val-910')">
+                    <span class="eq-label">910Hz<br>(Mid)</span>
+                </div>
+                <div class="eq-band">
+                    <span class="eq-val" id="val-3600">0dB</span>
+                    <input type="range" id="eq-3600" min="-12" max="12" value="0" step="1" oninput="setEqGain(3, this.value, 'val-3600')">
+                    <span class="eq-label">3.6kHz<br>(Vocal)</span>
+                </div>
+                <div class="eq-band">
+                    <span class="eq-val" id="val-14000">0dB</span>
+                    <input type="range" id="eq-14000" min="-12" max="12" value="0" step="1" oninput="setEqGain(4, this.value, 'val-14000')">
+                    <span class="eq-label">14kHz<br>(Treble)</span>
+                </div>
+            </div>
+        </div>
+
+        <h2>
+            <span>📂 Quản Lý Danh Sách Phát</span>
+            <button class="secondary" style="padding:4px 8px; font-size:0.78rem;" onclick="toggleFilterFav()" id="btn-filter-fav">❤️ Lọc Yêu thích</button>
+        </h2>
+        <div class="input-group">
+            <select id="playlist-selector" onchange="switchPlaylist(this.value)"></select>
+            <button onclick="createNewPlaylist()">+ Tạo List</button>
+            <button class="danger" onclick="deleteCurrentPlaylist()" style="padding:9px 12px;">Xóa List</button>
+        </div>
+        <div class="list-container" id="playlist-box"></div>
+    </div>
+
+    <!-- CỘT PHẢI: TÌM KIẾM, THÊM LINK & NHẠC MÁY TÍNH -->
+    <div class="panel">
+        <h2>➕ Thêm Nhanh Bằng Link YouTube hoặc File Máy Tính</h2>
+        <div class="input-group">
+            <input type="text" id="direct-url" placeholder="Dán link YouTube hoặc Video ID (11 ký tự)..." onkeypress="if(event.key==='Enter') addFromUrl()">
+            <button onclick="addFromUrl()">Thêm Link</button>
+        </div>
+        <div class="input-group">
+            <button class="secondary" style="flex:1;" onclick="document.getElementById('local-audio-files').click()">📁 Chọn file nhạc trên máy (MP3, FLAC, WAV - Full EQ 100%)</button>
+            <input type="file" id="local-audio-files" accept="audio/*" multiple style="display:none;" onchange="addLocalFiles(event)">
+        </div>
+
+        <h2>🔍 Tìm Kiếm Nhạc Trên YouTube</h2>
+        <div class="input-group">
+            <input type="password" id="api-key" placeholder="Dán YouTube Data API v3 Key (Lưu tự động)..." onchange="saveConfig()">
+        </div>
+        <div class="input-group">
+            <input type="text" id="search-query" placeholder="Nhập tên bài hát, ca sĩ, podcast..." onkeypress="if(event.key==='Enter') searchYouTube()">
+            <button onclick="searchYouTube()">Tìm</button>
+        </div>
+
+        <div class="box">
+            <span style="font-size:0.82rem; font-weight:bold; color:var(--text-sub);">⚙️ Chế Độ Phát & Máy Chủ Proxy:</span>
+            <select id="proxy-server" onchange="saveConfig()">
+                <option value="auto">Tự động dò Proxy/Invidious (Ưu tiên Equalizer + Tự lùi về YouTube)</option>
+                <option value="https://pipedapi.kavin.rocks">Piped: kavin.rocks</option>
+                <option value="https://pipedapi.adminforge.de">Piped: adminforge.de</option>
+                <option value="https://api.piped.private.coffee">Piped: private.coffee</option>
+                <option value="https://invidious.private.coffee">Invidious: private.coffee</option>
+                <option value="https://inv.nadeko.net">Invidious: nadeko.net</option>
+                <option value="https://yt.artemislena.eu">Invidious: artemislena.eu</option>
+                <option value="youtube">Phát trực tiếp qua YouTube Engine (Cần chạy qua http://localhost)</option>
+            </select>
+            <div class="input-group" style="margin-top:4px;">
+                <button class="secondary" style="flex:1;" onclick="exportData()">💾 Xuất Backup (.json)</button>
+                <button class="secondary" style="flex:1;" onclick="document.getElementById('import-file').click()">📂 Nhập Backup</button>
+                <input type="file" id="import-file" accept=".json" style="display:none;" onchange="importData(event)">
+            </div>
+        </div>
+
+        <div class="list-container" id="search-results" style="max-height: 330px;">
+            <div style="font-size:0.82rem; color:var(--text-sub); text-align:center; padding:15px;">
+                Nhập từ khóa và bấm <b>Tìm</b>, dán link YouTube, hoặc chọn file nhạc MP3/FLAC từ máy tính để nghe với Equalizer 5 băng tần.
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+    if (window.location.protocol === 'file:') {
+        document.getElementById('file-warning').style.display = 'block';
+    }
+
+    let playlists = JSON.parse(localStorage.getItem('pureaudio_playlists')) || {
+        "Yêu thích chung": [],
+        "Nhạc thư giãn": []
+    };
+    let currentPlaylistName = localStorage.getItem('pureaudio_current_pl') || Object.keys(playlists)[0];
+    if (!playlists[currentPlaylistName]) currentPlaylistName = Object.keys(playlists)[0];
+
+    let localFileMap = {};
+    let currentIndex = -1;
+    let playMode = 'order';
+    let filterFavOnly = false;
+    let isUsingFallback = false;
+    let ytReady = false;
+
+    const proxyList = [
+        { type: 'piped', url: "https://pipedapi.kavin.rocks" },
+        { type: 'piped', url: "https://pipedapi.adminforge.de" },
+        { type: 'piped', url: "https://api.piped.private.coffee" },
+        { type: 'invidious', url: "https://invidious.private.coffee" },
+        { type: 'invidious', url: "https://inv.nadeko.net" },
+        { type: 'invidious', url: "https://yt.artemislena.eu" }
+    ];
+
+    const audioEl = document.getElementById('html5-audio');
+    let audioCtx, sourceNode, compressorNode, gainNode;
+    let eqFilters = [];
+    const eqFrequencies = [60, 230, 910, 3600, 14000];
+    let isAudioCtxInitialized = false;
+
+    function initWebAudio() {
+        if (isAudioCtxInitialized) return;
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContext();
+        sourceNode = audioCtx.createMediaElementSource(audioEl);
+
+        eqFilters = eqFrequencies.map(freq => {
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'peaking';
+            filter.frequency.value = freq;
+            filter.Q.value = 1.4;
+            filter.gain.value = 0;
+            return filter;
+        });
+
+        compressorNode = audioCtx.createDynamicsCompressor();
+        compressorNode.threshold.value = -24;
+        compressorNode.knee.value = 30;
+        compressorNode.ratio.value = 12;
+        compressorNode.attack.value = 0.003;
+        compressorNode.release.value = 0.25;
+
+        gainNode = audioCtx.createGain();
+        gainNode.gain.value = document.getElementById('target-vol').value / 100;
+
+        let prevNode = sourceNode;
+        eqFilters.forEach(filter => {
+            prevNode.connect(filter);
+            prevNode = filter;
+        });
+        prevNode.connect(compressorNode);
+        compressorNode.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+
+        isAudioCtxInitialized = true;
+    }
+
+    function setEqGain(bandIndex, value, labelId) {
+        document.getElementById(labelId).innerText = (value > 0 ? '+' : '') + value + 'dB';
+        if (isAudioCtxInitialized && eqFilters[bandIndex]) {
+            eqFilters[bandIndex].gain.value = parseFloat(value);
+        }
+    }
+
+    function applyEqPreset(preset) {
+        const presets = {
+            'flat':   [0, 0, 0, 0, 0],
+            'bass':   [8, 5, 0, -1, 1],
+            'vocal':  [-2, 0, 4, 6, 2],
+            'treble': [-1, 0, 1, 4, 8]
+        };
+        const vals = presets[preset];
+        const ids = ['eq-60', 'eq-230', 'eq-910', 'eq-3600', 'eq-14000'];
+        const labels = ['val-60', 'val-230', 'val-910', 'val-3600', 'val-14000'];
+        vals.forEach((v, i) => {
+            document.getElementById(ids[i]).value = v;
+            setEqGain(i, v, labels[i]);
+        });
+    }
+
+    function toggleCompressor() {
+        if (!isAudioCtxInitialized) return;
+        const enabled = document.getElementById('compressor-toggle').checked;
+        compressorNode.ratio.value = enabled ? 12 : 1;
+        compressorNode.threshold.value = enabled ? -24 : 0;
+    }
+
+    function updateVolume(val) {
+        document.getElementById('vol-display').innerText = val + '%';
+        const volFloat = val / 100;
+        if (isAudioCtxInitialized && gainNode) {
+            gainNode.gain.value = volFloat;
+        }
+        audioEl.volume = volFloat;
+        if (ytPlayer && ytReady && ytPlayer.setVolume) {
+            ytPlayer.setVolume(parseInt(val));
+        }
+    }
+
+    let ytPlayer;
+    function onYouTubeIframeAPIReady() {
+        const originParam = (window.location.protocol.startsWith('http')) ? window.location.origin : undefined;
+        ytPlayer = new YT.Player('youtube-fallback-player', {
+            height: '220',
+            width: '220',
+            host: 'https://www.youtube-nocookie.com',
+            playerVars: {
+                'autoplay': 1,
+                'controls': 0,
+                'playsinline': 1,
+                'rel': 0,
+                'origin': originParam
+            },
+            events: {
+                'onReady': () => {
+                    ytReady = true;
+                    ytPlayer.setVolume(parseInt(document.getElementById('target-vol').value));
+                },
+                'onStateChange': (e) => {
+                    if (!isUsingFallback) return;
+                    if (e.data === YT.PlayerState.PLAYING) {
+                        document.getElementById('player-status').innerText = "▶ Đang phát âm thanh (YouTube Engine)";
+                    } else if (e.data === YT.PlayerState.PAUSED) {
+                        document.getElementById('player-status').innerText = "⏸ Đã tạm dừng";
+                    } else if (e.data === YT.PlayerState.BUFFERING) {
+                        document.getElementById('player-status').innerText = "⏳ Đang đệm âm thanh...";
+                    } else if (e.data === YT.PlayerState.ENDED) {
+                        playNext();
+                    }
+                },
+                'onError': (e) => {
+                    if (isUsingFallback) {
+                        if (e.data === 153) {
+                            document.getElementById('player-status').innerText = "⚠️ Lỗi 153: Hãy mở file qua http://localhost (xem khung vàng phía trên) hoặc đổi sang Proxy khác.";
+                        } else if (e.data === 101 || e.data === 150) {
+                            document.getElementById('player-status').innerText = "⚠️ Chủ kênh YouTube tắt quyền nhúng video này. Đang chuyển bài tiếp theo...";
+                            setTimeout(playNext, 2500);
+                        } else {
+                            document.getElementById('player-status').innerText = "⚠️ Lỗi phát YouTube (Mã " + e.data + ")";
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    async function fetchStreamFromServer(serverObj, videoId) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        try {
+            if (serverObj.type === 'piped') {
+                const res = await fetch(`${serverObj.url}/streams/${videoId}`, { signal: controller.signal });
+                clearTimeout(timeoutId);
+                if (!res.ok) return null;
+                const data = await res.json();
+                const streams = data.audioStreams || [];
+                if (streams.length === 0) return null;
+                streams.sort((a, b) => b.bitrate - a.bitrate);
+                return { url: streams[0].url, bitrate: streams[0].bitrate };
+            } else {
+                const res = await fetch(`${serverObj.url}/api/v1/videos/${videoId}`, { signal: controller.signal });
+                clearTimeout(timeoutId);
+                if (!res.ok) return null;
+                const data = await res.json();
+                const formats = (data.adaptiveFormats || []).filter(f => f.type && f.type.startsWith('audio/'));
+                if (formats.length === 0) return null;
+                formats.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+                return { url: formats[0].url, bitrate: formats[0].bitrate || 128000 };
+            }
+        } catch (e) {
+            clearTimeout(timeoutId);
+            return null;
+        }
+    }
+
+    async function playTrack(index) {
+        const list = playlists[currentPlaylistName];
+        if (!list || index < 0 || index >= list.length) return;
+
+        currentIndex = index;
+        const track = list[currentIndex];
+        document.getElementById('current-title').innerText = track.title;
+        renderPlaylist();
+
+        audioEl.pause();
+        if (ytPlayer && ytReady && ytPlayer.stopVideo) ytPlayer.stopVideo();
+
+        // Phát file nhạc nội bộ trên máy tính
+        if (track.isLocal) {
+            const blobUrl = localFileMap[track.id];
+            if (!blobUrl) {
+                document.getElementById('player-status').innerText = "⚠️ File nhạc nội bộ cần được chọn lại sau khi tải lại trang.";
+                return;
+            }
+            initWebAudio();
+            if (audioCtx.state === 'suspended') await audioCtx.resume();
+            isUsingFallback = false;
+            document.getElementById('engine-badge').innerText = "Engine: Local Audio (EQ + dB Bật)";
+            document.getElementById('engine-badge').style.color = "var(--primary)";
+            audioEl.src = blobUrl;
+            await audioEl.play();
+            document.getElementById('player-status').innerText = "▶ Đang phát file nhạc nội bộ (Equalizer Hoạt Động)";
+            return;
+        }
+
+        const mode = document.getElementById('proxy-server').value;
+        if (mode === 'youtube') {
+            startFallbackYouTube(track.id);
+            return;
+        }
+
+        document.getElementById('player-status').innerText = "⏳ Đang dò tìm máy chủ Proxy/Invidious lấy luồng âm thanh...";
+
+        let streamObj = null;
+        if (mode === 'auto') {
+            for (const srv of proxyList) {
+                streamObj = await fetchStreamFromServer(srv, track.id);
+                if (streamObj) break;
+            }
+        } else {
+            const srvType = mode.includes('piped') ? 'piped' : 'invidious';
+            streamObj = await fetchStreamFromServer({ type: srvType, url: mode }, track.id);
+        }
+
+        if (streamObj && streamObj.url) {
+            try {
+                initWebAudio();
+                if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+                isUsingFallback = false;
+                document.getElementById('engine-badge').innerText = "Engine: WebAudio Proxy (EQ Bật)";
+                document.getElementById('engine-badge').style.color = "var(--primary)";
+
+                audioEl.src = streamObj.url;
+                await audioEl.play();
+                document.getElementById('player-status').innerText = `▶ Đang phát (${Math.round(streamObj.bitrate/1000)} kbps • Equalizer Hoạt Động)`;
+                return;
+            } catch (err) {
+                console.warn("Lỗi phát WebAudio, chuyển sang YouTube Engine:", err);
+            }
+        }
+
+        document.getElementById('player-status').innerText = "⏳ Proxy bận, đang chuyển sang YouTube Engine...";
+        startFallbackYouTube(track.id);
+    }
+
+    function startFallbackYouTube(videoId) {
+        isUsingFallback = true;
+        document.getElementById('engine-badge').innerText = "Engine: YouTube Chuẩn (Tắt EQ)";
+        document.getElementById('engine-badge').style.color = "#ffb74d";
+
+        if (ytPlayer && ytReady && ytPlayer.loadVideoById) {
+            ytPlayer.setVolume(parseInt(document.getElementById('target-vol').value));
+            ytPlayer.loadVideoById({ videoId: videoId, suggestedQuality: 'small' });
+            ytPlayer.playVideo();
+        } else {
+            document.getElementById('player-status').innerText = "⚠️ Trình phát YouTube đang khởi tạo, vui lòng bấm Play lại sau 2 giây.";
+        }
+    }
+
+    setInterval(() => {
+        if (isUsingFallback && ytPlayer && ytReady && ytPlayer.getCurrentTime && ytPlayer.getDuration) {
+            const cur = ytPlayer.getCurrentTime() || 0;
+            const dur = ytPlayer.getDuration() || 0;
+            if (dur > 0) {
+                document.getElementById('seek-bar').value = (cur / dur) * 100;
+                document.getElementById('time-current').innerText = formatTime(cur);
+                document.getElementById('time-total').innerText = formatTime(dur);
+            }
+        } else if (!isUsingFallback && audioEl.duration) {
+            const pct = (audioEl.currentTime / audioEl.duration) * 100;
+            document.getElementById('seek-bar').value = pct;
+            document.getElementById('time-current').innerText = formatTime(audioEl.currentTime);
+            document.getElementById('time-total').innerText = formatTime(audioEl.duration);
+        }
+    }, 500);
+
+    audioEl.addEventListener('ended', playNext);
+
+    function seekAudio(pct) {
+        if (isUsingFallback && ytPlayer && ytReady && ytPlayer.getDuration) {
+            const dur = ytPlayer.getDuration();
+            if (dur > 0) ytPlayer.seekTo((pct / 100) * dur, true);
+        } else if (!isUsingFallback && audioEl.duration) {
+            audioEl.currentTime = (pct / 100) * audioEl.duration;
+        }
+    }
+
+    function formatTime(sec) {
+        const m = Math.floor(sec / 60);
+        const s = Math.floor(sec % 60);
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+    }
+
+    function playAudio() {
+        const list = playlists[currentPlaylistName];
+        if (currentIndex === -1 && list.length > 0) {
+            playTrack(0);
+            return;
+        }
+        if (isUsingFallback && ytPlayer && ytReady) {
+            ytPlayer.playVideo();
+        } else if (audioEl.src) {
+            if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+            audioEl.play();
+            document.getElementById('player-status').innerText = "▶ Đang phát (Equalizer Hoạt Động)";
+        } else if (list.length > 0) {
+            playTrack(currentIndex >= 0 ? currentIndex : 0);
+        }
+    }
+
+    function pauseAudio() {
+        if (isUsingFallback && ytPlayer && ytReady) ytPlayer.pauseVideo();
+        else audioEl.pause();
+        document.getElementById('player-status').innerText = "⏸ Đã tạm dừng";
+    }
+
+    function stopAudio() {
+        if (isUsingFallback && ytPlayer && ytReady) ytPlayer.stopVideo();
+        else { audioEl.pause(); audioEl.currentTime = 0; }
+        document.getElementById('player-status').innerText = "⏹ Đã dừng phát";
+    }
+
+    function playNext() {
+        const list = playlists[currentPlaylistName];
+        if (!list || list.length === 0) return;
+        if (playMode === 'shuffle') {
+            let nextIdx = Math.floor(Math.random() * list.length);
+            if (list.length > 1 && nextIdx === currentIndex) nextIdx = (nextIdx + 1) % list.length;
+            playTrack(nextIdx);
+        } else {
+            playTrack((currentIndex + 1) % list.length);
+        }
+    }
+
+    function playPrev() {
+        const list = playlists[currentPlaylistName];
+        if (!list || list.length === 0) return;
+        playTrack((currentIndex - 1 + list.length) % list.length);
+    }
+
+    function setPlayMode(mode) {
+        playMode = mode;
+        document.getElementById('btn-order').className = mode === 'order' ? 'active' : 'secondary';
+        document.getElementById('btn-shuffle').className = mode === 'shuffle' ? 'active' : 'secondary';
+    }
+
+    function addLocalFiles(event) {
+        const files = Array.from(event.target.files);
+        if (files.length === 0) return;
+        const list = playlists[currentPlaylistName];
+        let firstNewIdx = -1;
+
+        files.forEach(file => {
+            const id = 'local_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+            localFileMap[id] = URL.createObjectURL(file);
+            list.push({ id, title: "💿 " + file.name, favorite: false, isLocal: true });
+            if (firstNewIdx === -1) firstNewIdx = list.length - 1;
+        });
+
+        renderPlaylistSelector();
+        renderPlaylist();
+        if (firstNewIdx !== -1) playTrack(firstNewIdx);
+    }
+
+    function renderPlaylistSelector() {
+        const sel = document.getElementById('playlist-selector');
+        sel.innerHTML = '';
+        Object.keys(playlists).forEach(name => {
+            const opt = document.createElement('option');
+            opt.value = name;
+            opt.innerText = `${name} (${playlists[name].length} bài)`;
+            if (name === currentPlaylistName) opt.selected = true;
+            sel.appendChild(opt);
+        });
+    }
+
+    function switchPlaylist(name) {
+        currentPlaylistName = name;
+        currentIndex = -1;
+        localStorage.setItem('pureaudio_current_pl', name);
+        renderPlaylist();
+    }
+
+    function createNewPlaylist() {
+        const name = prompt("Nhập tên danh sách phát mới:");
+        if (!name || !name.trim()) return;
+        const cleanName = name.trim();
+        if (playlists[cleanName]) {
+            alert("Tên danh sách này đã tồn tại!");
+            return;
+        }
+        playlists[cleanName] = [];
+        currentPlaylistName = cleanName;
+        savePlaylists();
+        renderPlaylistSelector();
+        renderPlaylist();
+    }
+
+    function deleteCurrentPlaylist() {
+        const keys = Object.keys(playlists);
+        if (keys.length <= 1) {
+            alert("Cần giữ lại ít nhất 1 danh sách phát!");
+            return;
+        }
+        if (confirm(`Bạn có chắc muốn xóa danh sách "${currentPlaylistName}"?`)) {
+            delete playlists[currentPlaylistName];
+            currentPlaylistName = Object.keys(playlists)[0];
+            currentIndex = -1;
+            savePlaylists();
+            renderPlaylistSelector();
+            renderPlaylist();
+        }
+    }
+
+    function addToPlaylist(id, title) {
+        const list = playlists[currentPlaylistName];
+        if (!list.some(item => item.id === id)) {
+            list.push({ id, title, favorite: false });
+            savePlaylists();
+            renderPlaylistSelector();
+            renderPlaylist();
+        }
+    }
+
+    function addAndPlay(id, title) {
+        const list = playlists[currentPlaylistName];
+        let idx = list.findIndex(item => item.id === id);
+        if (idx === -1) {
+            list.push({ id, title, favorite: false });
+            savePlaylists();
+            renderPlaylistSelector();
+            idx = list.length - 1;
+        }
+        playTrack(idx);
+    }
+
+    function toggleFavorite(index, event) {
+        event.stopPropagation();
+        playlists[currentPlaylistName][index].favorite = !playlists[currentPlaylistName][index].favorite;
+        savePlaylists();
+        renderPlaylist();
+    }
+
+    function removeTrack(index, event) {
+        event.stopPropagation();
+        playlists[currentPlaylistName].splice(index, 1);
+        if (currentIndex === index) { stopAudio(); currentIndex = -1; }
+        else if (currentIndex > index) currentIndex--;
+        savePlaylists();
+        renderPlaylistSelector();
+        renderPlaylist();
+    }
+
+    function toggleFilterFav() {
+        filterFavOnly = !filterFavOnly;
+        document.getElementById('btn-filter-fav').className = filterFavOnly ? 'active' : 'secondary';
+        renderPlaylist();
+    }
+
+    function savePlaylists() {
+        const cleanPlaylists = {};
+        for (const [k, v] of Object.entries(playlists)) {
+            cleanPlaylists[k] = v.filter(item => !item.isLocal);
+        }
+        localStorage.setItem('pureaudio_playlists', JSON.stringify(cleanPlaylists));
+    }
+
+    function renderPlaylist() {
+        const box = document.getElementById('playlist-box');
+        const list = playlists[currentPlaylistName] || [];
+        box.innerHTML = '';
+
+        if (list.length === 0) {
+            box.innerHTML = '<div style="font-size:0.85rem; color:var(--text-sub); text-align:center; padding:15px;">Danh sách trống. Hãy tìm kiếm, dán link hoặc chọn file MP3/FLAC trên máy để thêm bài.</div>';
+            return;
+        }
+
+        list.forEach((track, idx) => {
+            if (filterFavOnly && !track.favorite) return;
+            const div = document.createElement('div');
+            div.className = `list-item ${idx === currentIndex ? 'playing' : ''}`;
+            div.innerHTML = `
+                <div class="item-info" onclick="playTrack(${idx})">
+                    <div class="item-title">${idx + 1}. ${track.title}</div>
+                </div>
+                <div class="item-actions">
+                    <button class="secondary" style="padding:4px 7px;" onclick="toggleFavorite(${idx}, event)">
+                        ${track.favorite ? '❤️' : '🤍'}
+                    </button>
+                    <button class="danger" onclick="removeTrack(${idx}, event)">✕</button>
+                </div>`;
+            box.appendChild(div);
+        });
+    }
+
+    async function searchYouTube() {
+        const apiKey = document.getElementById('api-key').value.trim();
+        const query = document.getElementById('search-query').value.trim();
+        const resultsBox = document.getElementById('search-results');
+
+        if (!apiKey) {
+            alert("Vui lòng nhập YouTube Data API v3 Key để tìm kiếm.");
+            return;
+        }
+        if (!query) return;
+
+        resultsBox.innerHTML = '<div style="font-size:0.85rem; color:var(--text-sub); padding:10px;">⏳ Đang tìm kiếm trên YouTube...</div>';
+        try {
+            // Thêm videoEmbeddable=true để lọc bớt các video cấm nhúng
+            const res = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=15&q=${encodeURIComponent(query)}&key=${apiKey}`);
+            const data = await res.json();
+            if (data.error) {
+                resultsBox.innerHTML = `<div style="color:#e53935; font-size:0.85rem; padding:10px;">Lỗi API: ${data.error.message}</div>`;
+                return;
+            }
+            resultsBox.innerHTML = '';
+            data.items.forEach(item => {
+                const vid = item.id.videoId;
+                const title = item.snippet.title;
+                const channel = item.snippet.channelTitle;
+                const div = document.createElement('div');
+                div.className = 'list-item';
+                div.innerHTML = `
+                    <div class="item-info" onclick="addAndPlay('${vid}', '${escapeStr(title)}')">
+                        <div class="item-title">${title}</div>
+                        <div class="item-meta">${channel}</div>
+                    </div>
+                    <div class="item-actions">
+                        <button class="secondary" onclick="addToPlaylist('${vid}', '${escapeStr(title)}')">+ Vào List</button>
+                    </div>`;
+                resultsBox.appendChild(div);
+            });
+        } catch (err) {
+            resultsBox.innerHTML = `<div style="color:#e53935; font-size:0.85rem; padding:10px;">Lỗi kết nối mạng.</div>`;
+        }
+    }
+
+    function addFromUrl() {
+        const input = document.getElementById('direct-url').value.trim();
+        if (!input) return;
+        let videoId = input;
+        const regExp = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/;
+        const match = input.match(regExp);
+        if (match && match[1]) videoId = match[1];
+
+        if (videoId.length !== 11) {
+            alert("Link hoặc ID YouTube không hợp lệ!");
+            return;
+        }
+        addAndPlay(videoId, `Track YouTube (${videoId})`);
+        document.getElementById('direct-url').value = '';
+    }
+
+    function exportData() {
+        const dataStr = JSON.stringify(playlists, null, 2);
+        const blob = new Blob([dataStr], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = "PureAudio_Playlists_Backup.json";
+        a.click();
+        URL.revokeObjectURL(url);
+    }
+
+    function importData(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const imported = JSON.parse(e.target.result);
+                if (typeof imported === 'object' && imported !== null) {
+                    playlists = { ...playlists, ...imported };
+                    savePlaylists();
+                    renderPlaylistSelector();
+                    renderPlaylist();
+                    alert("Đã khôi phục danh sách nhạc thành công!");
+                }
+            } catch (err) {
+                alert("File sao lưu không hợp lệ!");
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    function saveConfig() {
+        localStorage.setItem('yt_api_key', document.getElementById('api-key').value.trim());
+        localStorage.setItem('pureaudio_proxy', document.getElementById('proxy-server').value);
+    }
+
+    function escapeStr(str) {
+        return str.replace(/'/g, "\'").replace(/"/g, '&quot;');
+    }
+
+    window.onload = () => {
+        const savedKey = localStorage.getItem('yt_api_key');
+        if (savedKey) document.getElementById('api-key').value = savedKey;
+        const savedProxy = localStorage.getItem('pureaudio_proxy');
+        if (savedProxy) document.getElementById('proxy-server').value = savedProxy;
+        renderPlaylistSelector();
+        renderPlaylist();
+    };
+</script>
+</body>
+</html>
